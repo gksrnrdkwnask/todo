@@ -34,7 +34,7 @@ input:not([type=checkbox]),textarea,select{font:inherit;color:inherit;width:100%
 .item{background:var(--card);border-radius:24px;padding:16px;display:grid;gap:10px;box-shadow:var(--shadow);transition:opacity .2s}.item.off{opacity:.7}
 .top{display:flex;gap:12px;align-items:center}.top input[type=checkbox]{width:28px;height:28px;margin:0;flex:none;accent-color:var(--main)}.top input:not([type=checkbox]){font-weight:600}
 .three{display:grid;grid-template-columns:1.15fr 1fr;gap:6px}.three>*{min-width:0;padding-inline:10px!important;letter-spacing:-.02em;font-size:15px!important}.three>select{grid-column:1/-1}
-.tag{justify-self:start;background:var(--recsoft);color:var(--rec);border-radius:12px;padding:5px 12px;font-weight:600;font-size:14px}
+.pick{color:var(--ink);font-size:17px;font-weight:600;min-height:44px}.tag{justify-self:start;background:var(--recsoft);color:var(--rec);border-radius:12px;padding:5px 12px;font-weight:600;font-size:14px}
 small,.q{color:var(--sub);font-size:15px}p{margin:0}#sum{white-space:pre-wrap;color:var(--sub)}
 #msg:not(:empty){background:var(--soft);border-radius:18px;padding:12px 18px;font-size:16px}
 #doc{align-self:center;color:var(--main);font-weight:600;padding:10px}@media(prefers-color-scheme:dark){#doc{color:#7cc5ae}}
@@ -48,7 +48,9 @@ small,.q{color:var(--sub);font-size:15px}p{margin:0}#sum{white-space:pre-wrap;co
 <section id="home">
 <button id="resume" hidden>저장하지 않은 글 이어서 정리하기</button>
 <button class="go first" data-m="memo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><b>내 메모</b><span>들은 내용을 내가 짧게 말하기</span></button>
-<button class="go" data-m="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4.500 4v-4H4z"/></svg><b>대화 메모</b><span>대화를 받아쓰고 지시사항과 할 일 찾기</span></button></section>
+<button class="go" data-m="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4.500 4v-4H4z"/></svg><b>대화 메모</b><span>대화를 받아쓰고 지시사항과 할 일 찾기</span></button>
+<button id="asgBtn">맡긴 일 확인</button></section>
+<section id="assign" hidden><h2>맡긴 일</h2><small>끝난 일은 체크하세요. Google Tasks의 ‘맡긴 일’ 목록과 같습니다.</small><div id="asgList" style="display:grid;gap:10px"></div><button id="asgReload">새로고침</button><button id="asgBack" class="quiet">처음으로</button></section>
 <section id="listen" hidden><div id="bar"><span id="state"></span><span id="time">00:00</span></div>
 <div id="live"></div><button id="stop">끝내기</button>
 <small>음성은 파일로 저장하지 않습니다. 화면을 켜 둔 채로 사용하세요.</small></section>
@@ -66,7 +68,7 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random();
 let cur=null,items=[],sumData={},rec,on=false,part='',t0,timer,lock,fails=0;
 const say=t=>$('msg').textContent=t;
-function view(v){['home','listen','edit','check'].forEach(x=>$(x).hidden=x!==v);$('cfgBtn').hidden=v!=='home';if(v!=='home')$('cfg').hidden=true;
+function view(v){['home','listen','edit','check','assign'].forEach(x=>$(x).hidden=x!==v);$('cfgBtn').hidden=v!=='home';if(v!=='home')$('cfg').hidden=true;
  if(v==='home')$('resume').hidden=!get('draft');$('doc').hidden=true;scrollTo(0,0)}
 const draft=()=>set('draft',cur&&cur.text.trim()?JSON.stringify(cur):'');
 $('url').value=get('url');$('pw').value=get('pw');if(!get('url'))$('cfg').hidden=false;view('home');
@@ -112,7 +114,7 @@ document.querySelector('.drop').onclick=()=>{if(confirm('받아쓴 내용을 버
 $('ai').onclick=async()=>{if(!cur.text.trim())return say('내용을 먼저 입력해 주세요.');
  const lockUI=x=>['ai','more','text'].forEach(i=>$(i).disabled=x)||(document.querySelector('.drop').disabled=x);lockUI(true);say('AI가 할 일을 찾는 중… 10~30초쯤 걸립니다.');
  try{const {result:r}=await post({action:'analyze',...cur});sumData={title:r.title,summary:r.summary};
-  items=r.items.map(x=>({...x,id:uid(),use:!!x.mine}));draw();view('check');say('')}
+  items=r.items.map(x=>({...x,id:uid(),kind:x.assigned?'assign':x.kind,use:!!(x.mine||x.assigned)}));draw();view('check');say('')}
  catch(e){say('정리하지 못했습니다: '+why(e))}finally{lockUI(false)}};
 const el=(t,p,...k)=>{const n=Object.assign(document.createElement(t),p);n.append(...k);return n};
 function draw(){$('sum').textContent=sumData.summary||'';const box=$('items');box.textContent='';
@@ -120,11 +122,13 @@ function draw(){$('sum').textContent=sumData.summary||'';const box=$('items');bo
  items.forEach((x,n)=>{const c=el('div',{className:'item'+(x.use?'':' off')});
   const bind=(node,k)=>{node.oninput=()=>{x[k]=node.value;count()};return node};
   const ch=el('input',{type:'checkbox',checked:x.use,ariaLabel:'등록하기'});ch.onchange=()=>{x.use=ch.checked;c.classList.toggle('off',!x.use);count()};
-  const kind=el('select',{ariaLabel:'종류'},el('option',{value:'task',textContent:'할 일'}),el('option',{value:'event',textContent:'일정'}));kind.value=x.kind;
+  const kind=el('select',{ariaLabel:'종류'},el('option',{value:'task',textContent:'할 일'}),el('option',{value:'event',textContent:'일정'}),el('option',{value:'assign',textContent:'맡긴 일'}));kind.value=x.kind;
   c.append(el('div',{className:'top'},ch,bind(el('input',{value:x.title,ariaLabel:'제목',placeholder:'제목'}),'title')),
    el('div',{className:'three'},bind(kind,'kind'),bind(el('input',{type:'date',value:x.date,ariaLabel:'날짜'}),'date'),bind(el('input',{type:'time',value:x.time,ariaLabel:'시각'}),'time')));
+  kind.onchange=()=>{x.kind=kind.value;draw()};
+  if(x.kind==='assign')c.append(bind(el('input',{value:x.owner||'',ariaLabel:'맡은 사람',placeholder:'맡은 사람'}),'owner'));
   if(x.uncertain)c.append(el('span',{className:'tag',textContent:'확인 필요: 내용이 불분명합니다'}));
-  if(!x.mine)c.append(el('span',{className:'tag',textContent:'다른 사람 일: '+(x.owner||'담당자 미상')}));
+  if(!x.mine&&x.kind!=='assign')c.append(el('span',{className:'tag',textContent:'다른 사람 일: '+(x.owner||'담당자 미상')}));
   if(x.error)c.append(el('span',{className:'tag',textContent:'등록 실패: '+x.error}));
   if(x.quote)c.append(el('span',{className:'q',textContent:'근거: '+x.quote}));box.append(c)});count()}
 function count(){const n=items.filter(x=>x.use).length;$('reg').textContent=n?`선택한 ${n}개 등록하고 저장`:'등록 없이 대화 내용만 저장'}
@@ -133,12 +137,28 @@ $('back').onclick=()=>openEdit('다시 "AI로 할 일 찾기"를 누르면 목�
 $('reg').onclick=async()=>{const pick=items.filter(x=>x.use);
  if(pick.some(x=>!x.title.trim()))return say('제목이 빈 항목이 있습니다.');
  if(pick.some(x=>x.kind==='event'&&!x.date))return say('일정에는 날짜가 필요합니다.');
+ if(pick.some(x=>x.kind==='assign'&&!(x.owner||'').trim()))return say('맡긴 일에는 맡은 사람을 적어 주세요.');
  const all=document.querySelectorAll('#check button,#check input,#check select');all.forEach(b=>b.disabled=true);say('등록하는 중…');
- try{const r=await post({action:'register',...cur,...sumData,items:pick.map(({id,kind,title,date,time,quote})=>({id,kind,title,date,time,quote}))});
+ try{const r=await post({action:'register',...cur,...sumData,items:pick.map(({id,kind,title,date,time,quote,owner})=>({id,kind,title,date,time,quote,owner}))});
   const bad=r.results.filter(x=>!x.ok),ok=r.results.length-bad.length;
   if(bad.length||r.docError){items=items.filter(x=>!r.results.some(y=>y.ok&&y.id===x.id));items.forEach(x=>{const b=bad.find(y=>y.id===x.id);x.error=b?b.error:''});draw();
    say(`${ok}개는 등록했습니다. `+(bad.length?`${bad.length}개는 실패했습니다. `:'')+(r.docError?'대화 내용 문서는 저장하지 못했습니다. ':'')+'다시 눌러 주세요.')}
   else{cur=null;set('draft','');view('home');say(ok?`${ok}개를 등록하고 대화 내용을 저장했습니다.`:'대화 내용을 저장했습니다.');if(/^https:\/\/docs\.google\.com\//.test(r.docUrl)){$('doc').href=r.docUrl;$('doc').hidden=false}}}
  catch(e){say('등록하지 못했습니다: '+why(e)+' 다시 눌러도 중복 등록되지 않습니다.')}
  finally{document.querySelectorAll('#check button,#check input,#check select').forEach(b=>b.disabled=false)}};
+// ── 맡긴 일 확인
+const days=d=>{const n=new Date();return Math.round((Date.parse(d)-Date.UTC(n.getFullYear(),n.getMonth(),n.getDate()))/864e5)};
+async function loadAsg(){if(!get('url')||!get('pw')){$('cfg').hidden=false;return say('먼저 설정을 입력해 주세요.')}
+ view('assign');$('asgList').textContent='';$('asgReload').disabled=true;say('불러오는 중…');
+ try{const {items:a}=await post({action:'assigned'});a.sort((x,y)=>(x.date||'9')<(y.date||'9')?-1:1);
+  if(!a.length)$('asgList').append(el('p',{textContent:'확인할 일이 없습니다.'}));
+  a.forEach(x=>{const n=x.date?days(x.date):null,ch=el('input',{type:'checkbox',ariaLabel:'완료: '+x.title}),c=el('div',{className:'item'});
+   c.append(el('label',{className:'top pick'},ch,el('span',{textContent:x.title})),
+    el('span',{className:n!==null&&n<=0?'tag':'q',textContent:n===null?'마감일 없음':n<0?`${-n}일 지남 · ${x.date}`:n===0?'오늘 마감':`${n}일 남음 · ${x.date}`}));
+   ch.onchange=async()=>{ch.disabled=true;try{await post({action:'assignedDone',taskId:x.id,done:ch.checked});c.classList.toggle('off',ch.checked);say(ch.checked?'완료로 표시했습니다. 체크를 풀면 되돌립니다.':'다시 진행 중으로 바꿨습니다.')}
+    catch(e){ch.checked=!ch.checked;say('바꾸지 못했습니다: '+why(e))}finally{ch.disabled=false}};
+   $('asgList').append(c)});
+  const late=a.filter(x=>x.date&&days(x.date)<0).length;say(a.length?`${a.length}건 진행 중`+(late?`, ${late}건은 마감이 지났습니다.`:'입니다.'):'')}
+ catch(e){say('불러오지 못했습니다: '+(e.message==='내용이 없습니다.'?'앱스크립트를 새 코드로 바꾸고 새 버전으로 배포해 주세요.':why(e)))}finally{$('asgReload').disabled=false}}
+$('asgBtn').onclick=$('asgReload').onclick=loadAsg;$('asgBack').onclick=()=>{view('home');say('')};
 </script></body></html>
